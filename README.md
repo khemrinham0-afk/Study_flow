@@ -15,6 +15,17 @@ Open the local URL printed by Vite (usually http://localhost:5173).
 
 Create a production build with `npm run build`.
 
+## Install as an app
+
+The production build includes a web app manifest and a service worker that caches the app shell and static assets for offline use. Service-worker installation is enabled on HTTPS sites (including Vercel) and `localhost`; use the production build to test it locally:
+
+```sh
+npm run build
+npm run preview
+```
+
+In Chrome or Edge, open StudyFlow and choose the install icon in the address bar or **Install StudyFlow** from the browser menu. On Android Chrome, choose **Install app** or **Add to Home screen**. On iPhone or iPad, open StudyFlow in Safari, tap **Share**, then **Add to Home Screen**. The first visit needs an internet connection; once the service worker has cached the app, its shell and static assets are available offline.
+
 ## Local HTTPS development (Windows)
 
 Install [mkcert](https://github.com/FiloSottile/mkcert), then create a locally trusted development certificate. `mkcert -install` adds a local development CA to your Windows trust store; use it only on your own development machine.
