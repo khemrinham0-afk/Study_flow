@@ -724,6 +724,12 @@ textarea.field { min-height: 80px; resize: vertical; line-height: 1.6; }
 .timetable-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .timetable-card-heading h3 { margin: 0; color: var(--timetable-ink); font-size: calc(12px * var(--font-scale)); }
 .timetable-card-heading p { margin: 4px 0 0; color: var(--timetable-muted); font-size: calc(9px * var(--font-scale)); }
+.timetable-upload-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.timetable-upload-actions .button { white-space: nowrap; }
+.schedule-import-warnings { display: grid; gap: 4px; color: #a77a3b; font-size: calc(9px * var(--font-scale)); line-height: 1.5; }
+.schedule-import-warnings p { margin: 0; }
+.timetable-original-card .class-preview-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; }
+.timetable-original-card .class-preview-row > span { color: var(--timetable-muted); font-size: calc(8px * var(--font-scale)); }
 .button-disabled { cursor: not-allowed; opacity: .5; }
 .timetable-image-viewer { overflow: hidden; border: 1px solid var(--timetable-line); border-radius: var(--radius-control); background: var(--timetable-surface); }
 .timetable-image-viewer:fullscreen { display: grid; grid-template-rows: auto minmax(0, 1fr); border: 0; border-radius: 0; background: var(--timetable-surface); padding: 12px; }
@@ -748,12 +754,15 @@ textarea.field { min-height: 80px; resize: vertical; line-height: 1.6; }
 :root[data-theme='dark'] .timetable-confirmation { border-color: #51442d; background: #29251d; }
 :root[data-theme='dark'] .timetable-confirmation-heading { color: #e3c88e; }
 :root[data-theme='dark'] .timetable-form-hint { color: #e3c88e; }
+:root[data-theme='dark'] .schedule-import-warnings { color: #e3c88e; }
 
 @media (max-width: 760px) {
   .timetable-timeline { min-width: 800px; }
   .timetable-daily .timetable-timeline { min-width: 340px; }
   .timetable-card-heading { align-items: flex-start; flex-direction: column; }
-  .timetable-card-heading .button { align-self: flex-start; }
+  .timetable-upload-actions { align-self: flex-start; }
+  .timetable-original-card .class-preview-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .timetable-original-card .class-preview-row > span:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 520px) {
   .timetable-page > .page-intro { align-items: flex-start; }

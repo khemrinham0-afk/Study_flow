@@ -50,12 +50,12 @@ The `.env.example` file documents local TLS certificate paths and the public fro
 
 ## Features
 
-- Free, browser-local account signup and login with password hashing.
+- One browser-local account with full access to every StudyFlow feature, with password hashing.
 - Dashboard with live assignment totals, upcoming deadlines, study-hour charts, and completion progress.
 - Assignment creation, editing, deletion, search, subject/priority filters, sorting, and status tracking.
 - Subject creation, color selection, editing, deletion, and subject-specific assignment views.
 - Daily, weekly, and monthly calendars with deadlines and movable study sessions.
-- University schedule imports from ICS, CSV, PDFs, or timetable images, with an editable preview before adding classes.
+- University schedule imports from ICS, CSV, PDFs, or timetable images, with a review step before adding classes. Timetable images are saved locally, displayed in My Timetable, and included in workspace backups.
 - Editable study-plan recommendations based on deadlines, priority, and estimated assignment hours.
 - Productivity analytics and weekly completed study hours.
 - Assignment photo upload, browser-native text recognition when supported, editable extraction suggestions, and explicit confirmation before saving.

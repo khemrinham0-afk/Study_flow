@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, CalendarDays, Check, ChevronDown, Download, Expand, MapPin, Pencil,
-  Minus, Monitor, Plus, RotateCcw, Trash2, X,
+  Minus, Monitor, Plus, RotateCcw, Trash2, Upload, X,
 } from 'lucide-react'
 import { useT } from './i18n'
+import { parseScheduleFile, parseTextSchedule } from './scheduleImport'
 
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const dayLabels = { Monday: 'Mon', Tuesday: 'Tue', Wednesday: 'Wed', Thursday: 'Thu', Friday: 'Fri', Saturday: 'Sat' }
@@ -11,10 +12,55 @@ const timetableImage = '/images/class-timetable-original.webp'
 const dayStart = 7 * 60
 const dayEnd = 17 * 60
 const makeId = () => `timetable-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const minutes = (time) => {
   if (!/^\d{2}:\d{2}$/.test(time || '')) return NaN
   const [hours, mins] = time.split(':').map(Number)
   return hours * 60 + mins
+}
+
+async function prepareScheduleImage(file) {
+  if (file.size > 20 * 1024 * 1024) throw new Error('Choose an image smaller than 20 MB.')
+  if (typeof createImageBitmap !== 'function') throw new Error('This browser cannot prepare timetable images.')
+  const bitmap = await createImageBitmap(file)
+  try {
+    const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('The browser could not prepare this image.')
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const image = canvas.toDataURL('image/jpeg', 0.78)
+    if (image.length > 2_500_000) throw new Error('This image is too large to save in this browser. Choose a smaller image.')
+    return image
+  } finally {
+    bitmap.close()
+  }
+}
+
+function makeTimetableEntries(classes, subjects) {
+  return classes.flatMap((item) => {
+    const subject = subjects.find((entry) => entry.name.trim().toLowerCase() === item.title.trim().toLowerCase())
+    return (item.days || []).filter((day) => day >= 1 && day <= 6).map((day) => {
+      const start = minutes(item.startTime)
+      const end = minutes(item.endTime)
+      const hasValidTime = Number.isFinite(start) && Number.isFinite(end) && start >= dayStart && end <= dayEnd && end > start
+      const location = String(item.location || '').trim()
+      return {
+        id: makeId(),
+        subjectId: subject?.id ?? '',
+        title: item.title.trim(),
+        day: weekdayNames[day],
+        startTime: hasValidTime ? item.startTime : '',
+        endTime: hasValidTime ? item.endTime : '',
+        location: location.toLowerCase() === 'online' ? 'Online' : location,
+        delivery: location.toLowerCase() === 'online' ? 'online' : 'offline',
+        color: subject?.color || '#6366f1',
+        timeConfirmed: hasValidTime,
+      }
+    })
+  })
 }
 
 function classTimeLabel(item) {
@@ -147,7 +193,7 @@ function Timeline({ items, selectedDay, onEdit }) {
   )
 }
 
-export default function Timetable({ timetable, subjects, onSave, onDelete }) {
+export default function Timetable({ timetable, timetableImage, onImageChange, subjects, onSave, onImport, onDelete }) {
   const t = useT()
   const [tab, setTab] = useState('interactive')
   const [view, setView] = useState('week')
@@ -157,7 +203,15 @@ export default function Timetable({ timetable, subjects, onSave, onDelete }) {
   const [imageAvailable, setImageAvailable] = useState(false)
   const [imageMessage, setImageMessage] = useState('')
   const [showImageError, setShowImageError] = useState(false)
+  const [fileName, setFileName] = useState('')
+  const [fileError, setFileError] = useState('')
+  const [fileMessage, setFileMessage] = useState('')
+  const [previewClasses, setPreviewClasses] = useState([])
+  const [warnings, setWarnings] = useState([])
+  const [readingFile, setReadingFile] = useState(false)
+  const fileInput = useRef(null)
   const viewerRef = useRef(null)
+  const displayedImage = timetableImage || (showImageError ? '' : '/images/class-timetable-original.webp')
   const sortedItems = useMemo(() => [...timetable].sort((a, b) => days.indexOf(a.day) - days.indexOf(b.day) || (a.startTime || '').localeCompare(b.startTime || '') || String(a.title || '').localeCompare(String(b.title || ''))), [timetable])
   const pending = sortedItems.filter((item) => !item.startTime || !item.endTime || item.timeConfirmed === false)
   const confirmed = sortedItems.filter((item) => item.startTime && item.endTime && item.timeConfirmed !== false)
@@ -182,6 +236,95 @@ export default function Timetable({ timetable, subjects, onSave, onDelete }) {
     setEditing(null)
   }
 
+  const selectSchedule = async (event) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    const extension = file.name.split('.').pop()?.toLowerCase()
+    const imageFile = ['png', 'jpg', 'jpeg', 'webp'].includes(extension)
+    if (!['ics', 'csv', 'pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(extension)) {
+      setFileError(t('Choose an ICS, CSV, PDF, or image file.'))
+      event.target.value = ''
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setFileError(t('Choose a file smaller than 20 MB.'))
+      event.target.value = ''
+      return
+    }
+    setReadingFile(true)
+    setFileName(file.name)
+    setFileError('')
+    setFileMessage('')
+    setPreviewClasses([])
+    setWarnings([])
+    try {
+      if (imageFile) {
+        const image = await prepareScheduleImage(file)
+        onImageChange(image)
+        if (!('TextDetector' in window)) {
+          setFileMessage(t('Schedule image saved. This browser cannot recognize text in images; use an ICS, CSV, or PDF schedule to import classes.'))
+          return
+        }
+        const bitmap = await createImageBitmap(file)
+        try {
+          const blocks = await new window.TextDetector().detect(bitmap)
+          const result = parseTextSchedule(blocks.map((block) => block.rawValue).join('\n'))
+          setPreviewClasses(result.classes)
+          setWarnings(result.warnings)
+          setFileMessage(result.classes.length ? t('{count} classes detected. Review before importing them.', { count: result.classes.length }) : t('Schedule image saved, but no classes were detected. You can still add classes manually.'))
+        } finally {
+          bitmap.close()
+        }
+      } else {
+        const result = await parseScheduleFile(file)
+        setPreviewClasses(result.classes)
+        setWarnings(result.warnings)
+        setFileMessage(result.classes.length ? t('{count} classes detected. Review before importing them.', { count: result.classes.length }) : t('No classes were detected in this file.'))
+      }
+    } catch (error) {
+      setFileError(t('Could not read this schedule: {error}', { error: error.message }))
+    } finally {
+      setReadingFile(false)
+      event.target.value = ''
+    }
+  }
+
+  const importPreview = () => {
+    const entries = makeTimetableEntries(previewClasses, subjects)
+    const entryKey = (entry) => [entry.title.trim().toLowerCase(), entry.day, entry.startTime, entry.endTime].join('|')
+    const existing = new Set(timetable.map(entryKey))
+    const additions = entries.filter((entry) => {
+      const key = entryKey(entry)
+      if (existing.has(key)) return false
+      existing.add(key)
+      return true
+    })
+    const recurringDays = previewClasses.reduce((count, item) => count + (item.days || []).filter((day) => day >= 1 && day <= 6).length, 0)
+    const skipped = previewClasses.length > 0 && entries.length === 0
+      ? t('Only recurring Monday–Saturday classes can be added to the weekly timetable.')
+      : recurringDays < previewClasses.reduce((count, item) => count + (item.days || []).length, 0)
+        ? t('Sunday classes and one-time date entries were not added to the weekly timetable.')
+        : ''
+    if (!additions.length) {
+      if (entries.length) {
+        setPreviewClasses([])
+        setFileMessage(t('All detected classes were already in your timetable.'))
+        setWarnings(skipped ? [skipped] : [])
+        setFileError('')
+        return
+      }
+      setFileError(skipped || t('No recurring weekday classes can be added to the weekly timetable.'))
+      return
+    }
+    onImport(additions)
+    setPreviewClasses([])
+    setFileMessage(t('{count} classes added to your interactive timetable.', { count: additions.length }))
+    const notices = skipped ? [skipped] : []
+    if (additions.length < entries.length) notices.push(t('Duplicate classes already existed and were skipped.'))
+    setWarnings(notices)
+    setFileError('')
+  }
+
   return (
     <div className="page-stack timetable-page">
       <div className="page-intro">
@@ -195,17 +338,23 @@ export default function Timetable({ timetable, subjects, onSave, onDelete }) {
 
       {tab === 'original' ? (
         <section className="card timetable-original-card">
-          <div className="timetable-card-heading"><div><h3>{t('Original class timetable')}</h3><p>{t('Zoom the original image, open it full screen, or download it.')}</p></div><a className={`button ${imageAvailable ? '' : 'button-disabled'}`} href={timetableImage} download="class-timetable-original.webp" aria-disabled={!imageAvailable} onClick={(event) => !imageAvailable && event.preventDefault()}><Download size={15} />{t('Download image')}</a></div>
+          <div className="timetable-card-heading"><div><h3>{t('Original class timetable')}</h3><p>{t('Upload a timetable image to save and view it here, or import an ICS, CSV, or PDF schedule.')}</p></div><div className="timetable-upload-actions"><input ref={fileInput} className="hidden-input" type="file" accept=".ics,.csv,.pdf,.png,.jpg,.jpeg,.webp,image/*" onChange={selectSchedule} /><button type="button" className="button" onClick={() => fileInput.current?.click()} disabled={readingFile}><Upload size={15} />{t(readingFile ? 'Reading schedule…' : 'Choose schedule file')}</button><a className={`button ${imageAvailable ? '' : 'button-disabled'}`} href={displayedImage || undefined} download="class-timetable.jpg" aria-disabled={!imageAvailable} onClick={(clickEvent) => !imageAvailable && clickEvent.preventDefault()}><Download size={15} />{t('Download image')}</a></div></div>
+          {fileName && <span className="schedule-file-name">{fileName}</span>}
+          {fileError && <p className="form-error" role="alert"><AlertCircle size={15} />{fileError}</p>}
+          {fileMessage && <p className="scanner-message" role="status">{fileMessage}</p>}
           <div className="timetable-image-viewer" ref={viewerRef}>
             <div className="timetable-image-toolbar">
               <span>{t('Zoom')}: {Math.round(zoom * 100)}%</span>
               <div><button type="button" className="icon-button" aria-label={t('Zoom out')} disabled={zoom <= 0.5} onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}><Minus size={16} /></button><button type="button" className="icon-button" aria-label={t('Reset zoom')} onClick={() => setZoom(1)}><RotateCcw size={15} /></button><button type="button" className="icon-button" aria-label={t('Zoom in')} disabled={zoom >= 2.5} onClick={() => setZoom((value) => Math.min(2.5, value + 0.25))}><Plus size={16} /></button><button type="button" className="icon-button" aria-label={t('View full screen')} onClick={openFullscreen}><Expand size={15} /></button></div>
             </div>
             <div className="timetable-image-stage">
-              <img src={timetableImage} alt={t('Original uploaded class timetable')} hidden={!imageAvailable} style={{ '--image-zoom': zoom }} onLoad={() => { setImageAvailable(true); setShowImageError(false) }} onError={() => { setImageAvailable(false); setShowImageError(true) }} />
-              {showImageError && <div className="timetable-image-missing" role="status"><AlertCircle size={22} /><strong>{t('Original timetable image not found')}</strong><span>{t('Place the unmodified image at public/images/class-timetable-original.webp to display it here.')}</span></div>}
+              {displayedImage && <img src={displayedImage} alt={t('Original uploaded class timetable')} hidden={!imageAvailable} style={{ '--image-zoom': zoom }} onLoad={() => { setImageAvailable(true); setShowImageError(false) }} onError={() => { setImageAvailable(false); setShowImageError(true) }} />}
+              {!displayedImage && <div className="timetable-image-missing"><CalendarDays size={22} /><strong>{t('No timetable image uploaded yet.')}</strong><span>{t('Choose a schedule file to save an image here and detect classes for your interactive timetable.')}</span></div>}
             </div>
           </div>
+          {timetableImage && <button type="button" className="button button-secondary" onClick={() => { onImageChange(''); setImageAvailable(false); setShowImageError(false) }}><X size={15} />{t('Remove timetable image')}</button>}
+          {warnings.length > 0 && <div className="schedule-import-warnings">{warnings.map((warning, index) => <p key={`${index}-${warning}`}>{t(warning)}</p>)}</div>}
+          {previewClasses.length > 0 && <div className="class-preview-list"><div className="class-preview-heading"><strong>{t('Review imported classes')}</strong><span>{previewClasses.length} {t('entries')}</span></div>{previewClasses.map((item) => <div className="class-preview-row" key={item.id}><strong>{item.title}</strong><span>{(item.days || []).map((day) => t(weekdayNames[day])).join(', ') || item.startDate}</span><span>{item.startTime && item.endTime ? `${item.startTime}–${item.endTime}` : t('Time needs confirmation')}</span></div>)}<button type="button" className="button button-primary" onClick={importPreview}><Check size={15} />{t('Add classes to interactive timetable')}</button></div>}
           {imageMessage && <p className="timetable-form-hint" role="status"><AlertCircle size={14} />{imageMessage}</p>}
         </section>
       ) : (

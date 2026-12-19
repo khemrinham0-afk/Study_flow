@@ -61,6 +61,10 @@ function normalizeProfile(value) {
   }
 }
 
+function normalizeTimetableImage(value) {
+  return typeof value === 'string' && /^data:image\/(?:jpeg|png|webp);base64,/i.test(value) ? value : ''
+}
+
 function profileInitials(name) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'S'
 }
@@ -89,7 +93,7 @@ async function prepareProfilePhoto(file) {
 function readWorkspace() {
   try {
     const saved = localStorage.getItem(storageKey)
-    if (!saved) return { assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], timetable: initialTimetable, profile: normalizeProfile(), warning: '' }
+    if (!saved) return { assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], timetable: initialTimetable, timetableImage: '', profile: normalizeProfile(), warning: '' }
     const value = JSON.parse(saved)
     if (!Array.isArray(value.assignments) || !Array.isArray(value.subjects) || !Array.isArray(value.sessions)) {
       throw new Error('Saved StudyFlow data has an unexpected format.')
@@ -120,14 +124,15 @@ function readWorkspace() {
         sessions: value.sessions,
         classes: Array.isArray(value.classes) ? value.classes : [],
         timetable,
+        timetableImage: normalizeTimetableImage(value.timetableImage),
         profile: normalizeProfile(value.profile),
         warning: '',
       }
     }
-    return { assignments: value.assignments, subjects: value.subjects, sessions: value.sessions, classes: Array.isArray(value.classes) ? value.classes : [], timetable, profile: normalizeProfile(value.profile), warning: '' }
+    return { assignments: value.assignments, subjects: value.subjects, sessions: value.sessions, classes: Array.isArray(value.classes) ? value.classes : [], timetable, timetableImage: normalizeTimetableImage(value.timetableImage), profile: normalizeProfile(value.profile), warning: '' }
   } catch (error) {
     return {
-      assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], timetable: initialTimetable, profile: normalizeProfile(),
+      assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], timetable: initialTimetable, timetableImage: '', profile: normalizeProfile(),
       warning: `Saved data could not be loaded: ${error.message}`,
     }
   }
@@ -194,7 +199,7 @@ function readAccount() {
   try {
     const account = JSON.parse(localStorage.getItem(accountKey) || 'null')
     return account && typeof account.email === 'string' && typeof account.passwordHash === 'string'
-      ? account
+      ? { ...account, access: 'all' }
       : null
   } catch {
     return null
@@ -947,7 +952,7 @@ function AuthScreen({ account, onLogin, onSignup }) {
         <img className="auth-logo" src="/studyflow-logo.png" alt="StudyFlow" />
         <p className="eyebrow">{mode === 'signup' ? t('CREATE YOUR ACCOUNT') : t('WELCOME BACK')}</p>
         <h1>{mode === 'signup' ? t('Start with StudyFlow') : t('Log in to StudyFlow')}</h1>
-        <p className="auth-description">{t('Your account is stored locally on this device. No payment or external service is required.')}</p>
+        <p className="auth-description">{t('One local account gives you full access to every StudyFlow feature. No payment or external service is required.')}</p>
         {mode === 'signup' && (
           <label className="form-field">{t('Name')}<input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} maxLength="80" autoComplete="name" placeholder={t('Your name')} /></label>
         )}
@@ -955,11 +960,6 @@ function AuthScreen({ account, onLogin, onSignup }) {
         <label className="form-field">{t('Password')}<input className={inputClass} type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} placeholder={mode === 'signup' ? t('At least 8 characters') : t('Your password')} /></label>
         {error && <p className="form-error" role="alert"><AlertCircle size={15} />{error}</p>}
         <Button type="submit" variant="primary" className="auth-submit" disabled={busy}>{busy ? t('Please wait…') : mode === 'signup' ? t('Create account') : t('Log in')}</Button>
-        {account && (
-          <button type="button" className="auth-switch" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError('') }}>
-            {mode === 'login' ? t('Create a different account') : t('Log in with this account')}
-          </button>
-        )}
         {!account && mode === 'signup' && <button type="button" className="auth-switch" onClick={() => setMode('login')}>{t('Already have an account? Log in')}</button>}
       </form>
     </div>
@@ -967,7 +967,7 @@ function AuthScreen({ account, onLogin, onSignup }) {
 }
 
 function SettingsPage({
-  assignments, subjects, sessions, classes, timetable, profile, onEditProfile, onImport, onNavigate,
+  assignments, subjects, sessions, classes, timetable, timetableImage, profile, onEditProfile, onImport, onNavigate,
   language, onLanguageChange,
   reminders, onRemindersChange, reminderMessage, onReminderMessage,
 }) {
@@ -976,7 +976,7 @@ function SettingsPage({
   const [requestingPermission, setRequestingPermission] = useState(false)
   const institution = [profile.department, profile.university].filter(Boolean).join(' · ')
   const exportData = () => {
-    const blob = new Blob([JSON.stringify({ version: 1, assignments, subjects, sessions, classes, timetable, profile }, null, 2)], { type: 'application/json' })
+    const blob = new Blob([JSON.stringify({ version: 1, assignments, subjects, sessions, classes, timetable, timetableImage, profile }, null, 2)], { type: 'application/json' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
     link.download = 'studyflow-backup.json'
@@ -1197,6 +1197,7 @@ export default function App() {
   const [sessions, setSessions] = useState(initial.sessions)
   const [classes, setClasses] = useState(initial.classes)
   const [timetable, setTimetable] = useState(initial.timetable)
+  const [timetableImage, setTimetableImage] = useState(initial.timetableImage)
   const [profile, setProfile] = useState(initial.profile)
   const [storageWarning, setStorageWarning] = useState(initial.warning)
   const [storageBlocked, setStorageBlocked] = useState(Boolean(initial.warning))
@@ -1228,12 +1229,12 @@ export default function App() {
   useEffect(() => {
     if (storageBlocked) return
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ assignments, subjects, sessions, classes, timetable, profile }))
+      localStorage.setItem(storageKey, JSON.stringify({ assignments, subjects, sessions, classes, timetable, timetableImage, profile }))
       if (storageWarning) setStorageWarning('')
     } catch (error) {
       setStorageWarning(`Your changes could not be saved in this browser: ${error.message}`)
     }
-  }, [assignments, subjects, sessions, classes, timetable, profile])
+  }, [assignments, subjects, sessions, classes, timetable, timetableImage, profile])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -1361,6 +1362,7 @@ export default function App() {
     setSessions(value.sessions)
     setClasses(Array.isArray(value.classes) ? value.classes : [])
     setTimetable(Array.isArray(value.timetable) ? value.timetable : initialTimetable)
+    setTimetableImage(normalizeTimetableImage(value.timetableImage))
     if (value.profile !== undefined) setProfile(normalizeProfile(value.profile))
   }
   const changeLanguage = (next) => {
@@ -1378,7 +1380,7 @@ export default function App() {
     if (password.length < 8) throw new Error('Use a password with at least 8 characters.')
     const salt = window.crypto.getRandomValues(new Uint8Array(16))
     const passwordHash = await hashPassword(password, salt)
-    const nextAccount = { name, email, salt: bytesToBase64(salt), passwordHash }
+    const nextAccount = { name, email, salt: bytesToBase64(salt), passwordHash, access: 'all' }
     localStorage.setItem(accountKey, JSON.stringify(nextAccount))
     sessionStorage.setItem(accountSessionKey, email)
     setAccount(nextAccount)
@@ -1425,11 +1427,11 @@ export default function App() {
           {page === 'Assignments' && <AssignmentsPage assignments={assignments} subjects={subjects} initialSubject={selectedSubject} onAdd={() => setAssignmentDialog({})} onEdit={setAssignmentDialog} onStatus={updateStatus} />}
           {page === 'Subjects' && <SubjectsPage assignments={assignments} subjects={subjects} onAdd={() => setSubjectDialog({})} onEdit={setSubjectDialog} onDelete={deleteSubject} onSubjectAssignments={editSubjectAssignments} />}
           {page === 'Calendar' && <CalendarPage assignments={assignments} sessions={sessions} classes={classes} subjects={subjects} onEditAssignment={setAssignmentDialog} onSessionDate={(id, date) => setSessions((current) => current.map((item) => item.id === id ? { ...item, date } : item))} onNavigate={navigate} onImportClasses={importClasses} onDeleteClass={deleteClass} />}
-          {page === 'My Timetable' && <Timetable timetable={timetable} subjects={subjects} onSave={(entry) => setTimetable((current) => current.some((item) => item.id === entry.id) ? current.map((item) => item.id === entry.id ? entry : item) : [...current, entry])} onDelete={(id) => setTimetable((current) => current.filter((item) => item.id !== id))} />}
+          {page === 'My Timetable' && <Timetable timetable={timetable} timetableImage={timetableImage} onImageChange={setTimetableImage} subjects={subjects} onSave={(entry) => setTimetable((current) => current.some((item) => item.id === entry.id) ? current.map((item) => item.id === entry.id ? entry : item) : [...current, entry])} onImport={(entries) => setTimetable((current) => [...current, ...entries])} onDelete={(id) => setTimetable((current) => current.filter((item) => item.id !== id))} />}
           {page === 'Smart schedule' && <SchedulePage assignments={assignments} sessions={sessions} setSessions={setSessions} onEditAssignment={setAssignmentDialog} />}
           {page === 'Analytics' && <AnalyticsPage assignments={assignments} subjects={subjects} sessions={sessions} />}
           {page === 'Assignment scanner' && <ScannerPage subjects={subjects} onSave={saveAssignment} />}
-          {page === 'Settings' && <SettingsPage assignments={assignments} subjects={subjects} sessions={sessions} classes={classes} timetable={timetable} profile={profile} onEditProfile={() => setProfileDialog(true)} onImport={restoreData} onNavigate={navigate} language={language} onLanguageChange={changeLanguage} reminders={reminders} onRemindersChange={setReminders} reminderMessage={reminderMessage} onReminderMessage={setReminderMessage} />}
+          {page === 'Settings' && <SettingsPage assignments={assignments} subjects={subjects} sessions={sessions} classes={classes} timetable={timetable} timetableImage={timetableImage} profile={profile} onEditProfile={() => setProfileDialog(true)} onImport={restoreData} onNavigate={navigate} language={language} onLanguageChange={changeLanguage} reminders={reminders} onRemindersChange={setReminders} reminderMessage={reminderMessage} onReminderMessage={setReminderMessage} />}
           {page === 'Appearance' && <AppearancePage settings={appearanceSettings} onPreview={previewAppearance} onApply={applyAppearance} onReset={resetAppearance} onCancel={cancelAppearance} saveMessage={themeWarning ? t(themeWarning) : ''} />}
         </div>
       </main>
