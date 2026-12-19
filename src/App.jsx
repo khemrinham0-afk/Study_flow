@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowDown, ArrowUp, Bell, BookOpen, CalendarDays, Check, CheckCircle2,
-  ChevronLeft, ChevronRight, Clock3, FileImage, LayoutDashboard, ListTodo,
-  LogOut, Menu, Moon, Plus, Search, Settings, Sparkles, Sun, TrendingUp, Trash2, Upload, X,
+  ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3, Eye, EyeOff, FileImage,
+  LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Palette, PanelLeftClose,
+  PanelLeftOpen, Plus, RotateCcw, Search, Settings, Sparkles, Sun, TrendingUp, Trash2,
+  Type, Upload, X,
 } from 'lucide-react'
 import { initialAssignments, initialSubjects, localDate, shiftDate } from './data'
 import { parseScheduleDays, parseScheduleFile, parseTextSchedule } from './scheduleImport'
@@ -20,11 +22,26 @@ const statuses = ['Not Started', 'In Progress', 'Completed']
 const colors = ['#6366f1', '#0891b2', '#f59e0b', '#ec4899', '#10b981', '#8b5cf6', '#f97316', '#64748b']
 const storageKey = 'studyflow.workspace.v1'
 const themeKey = 'studyflow.theme'
+const appearanceKey = 'studyflow.appearance.v1'
 const languageKey = 'studyflow.language'
 const accountKey = 'studyflow.account.v1'
 const accountSessionKey = 'studyflow.account.session'
 const reminderSettingsKey = 'studyflow.reminders.v1'
 const notifiedRemindersKey = 'studyflow.notified-reminders.v1'
+const dashboardWidgetIds = ['total', 'pending', 'completed', 'upcoming', 'progress', 'activity', 'schedule']
+const defaultAppearance = {
+  themeMode: 'system',
+  colorPreset: 'ocean-blue',
+  layout: 'default',
+  sidebar: 'expanded',
+  typography: 'modern',
+  fontSize: 'medium',
+  radius: 'medium',
+  cardStyle: 'elevated',
+  animations: true,
+  dashboardOrder: dashboardWidgetIds,
+  dashboardVisible: dashboardWidgetIds,
+}
 const today = localDate()
 const khmerMonths = ['មករា', 'កុម្ភៈ', 'មីនា', 'មេសា', 'ឧសភា', 'មិថុនា', 'កក្កដា', 'សីហា', 'កញ្ញា', 'តុលា', 'វិច្ឆិកា', 'ធ្នូ']
 const khmerWeekdays = ['ថ្ងៃអាទិត្យ', 'ថ្ងៃចន្ទ', 'ថ្ងៃអង្គារ', 'ថ្ងៃពុធ', 'ថ្ងៃព្រហស្បតិ៍', 'ថ្ងៃសុក្រ', 'ថ្ងៃសៅរ៍']
@@ -87,9 +104,47 @@ function readWorkspace() {
 
 function readTheme() {
   try {
-    return localStorage.getItem(themeKey) === 'dark' ? 'dark' : 'light'
+    const saved = localStorage.getItem(themeKey)
+    return ['dark', 'light', 'system'].includes(saved) ? saved : 'system'
   } catch {
-    return 'light'
+    return 'system'
+  }
+}
+
+function normalizeAppearance(value = {}) {
+  value = value && typeof value === 'object' ? value : {}
+  const allowed = {
+    themeMode: ['dark', 'light', 'system'],
+    colorPreset: ['neon-green', 'ocean-blue', 'royal-purple', 'sunset-orange', 'rose-pink', 'monochrome'],
+    layout: ['default', 'compact', 'spacious'],
+    sidebar: ['expanded', 'collapsed'],
+    typography: ['modern', 'classic'],
+    fontSize: ['small', 'medium', 'large'],
+    radius: ['sharp', 'medium', 'rounded'],
+    cardStyle: ['flat', 'elevated', 'glass'],
+  }
+  const settings = { ...defaultAppearance }
+  Object.entries(allowed).forEach(([key, options]) => {
+    if (options.includes(value[key])) settings[key] = value[key]
+  })
+  if (typeof value.animations === 'boolean') settings.animations = value.animations
+  const order = Array.isArray(value.dashboardOrder) ? value.dashboardOrder : defaultAppearance.dashboardOrder
+  settings.dashboardOrder = [...new Set(order.filter((id) => dashboardWidgetIds.includes(id)))]
+  dashboardWidgetIds.forEach((id) => {
+    if (!settings.dashboardOrder.includes(id)) settings.dashboardOrder.push(id)
+  })
+  const visible = Array.isArray(value.dashboardVisible) ? value.dashboardVisible : defaultAppearance.dashboardVisible
+  settings.dashboardVisible = dashboardWidgetIds.filter((id) => visible.includes(id))
+  return settings
+}
+
+function readAppearance() {
+  try {
+    const saved = localStorage.getItem(appearanceKey)
+    if (saved) return normalizeAppearance(JSON.parse(saved))
+    return normalizeAppearance({ themeMode: readTheme() })
+  } catch {
+    return normalizeAppearance()
   }
 }
 
@@ -348,7 +403,7 @@ function AssignmentRow({ assignment, subject, onEdit, onStatus, showDate = true 
   )
 }
 
-function Dashboard({ assignments, subjects, sessions, onAdd, onEdit, onStatus, onNavigate }) {
+function Dashboard({ assignments, subjects, sessions, onAdd, onEdit, onStatus, onNavigate, dashboardOrder, dashboardVisible }) {
   const t = useT()
   const stats = useMemo(() => {
     const completed = assignments.filter((item) => item.status === 'Completed').length
@@ -359,38 +414,44 @@ function Dashboard({ assignments, subjects, sessions, onAdd, onEdit, onStatus, o
   }, [assignments])
   const todays = assignments.filter((item) => item.status !== 'Completed' && item.due === today)
   const upcoming = assignments.filter((item) => item.status !== 'Completed' && item.due >= today).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 5)
+  const recent = assignments.slice().sort((a, b) => (b.assigned || b.due).localeCompare(a.assigned || a.due)).slice(0, 4)
+  const planned = sessions.filter((session) => !session.completed && session.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4)
   const weeklyHours = sessions.filter((session) => session.completed && session.date >= shiftDate(today, -6) && session.date <= today).reduce((sum, item) => sum + Number(item.hours), 0)
   const donePercent = assignments.length ? Math.round(stats.completed / assignments.length * 100) : 0
   const chartData = Array.from({ length: 7 }, (_, index) => {
     const date = shiftDate(today, index - 6)
-    return { day: dateLabel(date, { weekday: 'short' }), hours: sessions.filter((session) => session.completed && session.date === date).reduce((sum, session) => sum + Number(session.hours), 0) }
+    return { day: dateLabel(date, { weekday: 'short' }), hours: sessions.filter((session) => session.completed && session.date === date).reduce((sum, item) => sum + Number(item.hours), 0) }
   })
+  const widgets = {
+    total: <StatCard icon={ListTodo} label={t('Total assignments')} value={assignments.length} note={t('Across all your subjects')} tone="tone-indigo" />,
+    pending: <StatCard icon={Clock3} label={t('Pending assignments')} value={stats.pending} note={t('Not yet completed')} tone="tone-blue" />,
+    completed: <StatCard icon={CheckCircle2} label={t('Completed')} value={stats.completed} note={t('{percent}% completion rate', { percent: donePercent })} tone="tone-green" />,
+    upcoming: <Card title={t('Upcoming Deadlines')} action={<button className="text-link" onClick={() => onNavigate('Calendar')}>{t('Open calendar')} <ChevronRight size={15} /></button>}>
+      {upcoming.length ? <div className="assignment-list">{upcoming.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} subject={getSubject(subjects, assignment.subjectId)} onEdit={onEdit} onStatus={onStatus} />)}</div> : <Empty>{t('No upcoming deadlines. You’re all caught up.')}</Empty>}
+    </Card>,
+    progress: <Card title={t('Progress Chart')} className="progress-card">
+      <Suspense fallback={<div className="chart-placeholder" />}><CompletionChart completed={stats.completed} remaining={Math.max(assignments.length - stats.completed, 0)} percent={donePercent} /></Suspense>
+      <p className="progress-note"><span className="legend-dot" />{t('{completed} of {total} assignments finished', { completed: stats.completed, total: assignments.length })}</p><button className="text-link progress-link" onClick={() => onNavigate('Analytics')}>{t('View your analytics')} <ChevronRight size={15} /></button>
+    </Card>,
+    activity: <Card title={t('Recent Activity')} action={<button className="text-link" onClick={() => onNavigate('Assignments')}>{t('All assignments')} <ChevronRight size={15} /></button>}>
+      {recent.length ? <div className="activity-list">{recent.map((assignment) => <div className="activity-row" key={assignment.id}><span className={`activity-mark ${assignment.status === 'Completed' ? 'activity-complete' : ''}`}>{assignment.status === 'Completed' ? <CheckCircle2 size={15} /> : <ListTodo size={15} />}</span><div className="activity-copy"><strong>{assignment.title}</strong><span>{getSubject(subjects, assignment.subjectId)?.name ?? t('Unknown subject')}</span></div><small>{dateLabel(assignment.assigned || assignment.due)}</small></div>)}</div> : <Empty>{t('No recent assignments.')}</Empty>}
+      <div className="activity-today"><strong>{t('Due today')}</strong>{todays.length ? <div className="assignment-list">{todays.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} subject={getSubject(subjects, assignment.subjectId)} onEdit={onEdit} onStatus={onStatus} showDate={false} />)}</div> : <p>{t('Nothing due today. Enjoy the breathing room, or add a new task.')}</p>}</div>
+    </Card>,
+    schedule: <Card title={t('Study Schedule')} className="study-schedule-card" action={<button className="text-link" onClick={() => onNavigate('Smart schedule')}>{t('Open schedule')} <ChevronRight size={15} /></button>}>
+      {planned.length ? <div className="planned-list">{planned.map((session) => <div className="planned-row" key={session.id}><span><CalendarDays size={14} /></span><div><strong>{session.assignmentTitle}</strong><small>{dateLabel(session.date)}</small></div><b>{session.hours}h</b></div>)}</div> : <Empty>{t('No sessions planned yet. Generate a plan to turn upcoming deadlines into manageable study blocks.')}</Empty>}
+      <div className="chart-caption schedule-chart-caption"><strong>{weeklyHours.toFixed(1)} {t('hours')}</strong><span>{t('completed this week')}</span></div>
+      <Suspense fallback={<div className="chart-placeholder" />}><StudyHoursChart data={chartData} /></Suspense>
+    </Card>,
+  }
+  const visibleWidgets = dashboardOrder.filter((id) => dashboardVisible.includes(id))
   return (
     <div className="page-stack">
       <div className="welcome-row"><div><p className="eyebrow">{t('YOUR SPACE TO MAKE IT HAPPEN')}</p><h2>{t('Good to see you.')} <span>{t('Let’s get focused.')}</span></h2><p className="muted">{t('A clear plan makes room for your best work.')}</p></div><Button variant="primary" onClick={onAdd}><Plus size={16} />{t('Add assignment')}</Button></div>
-      <div className="stats-grid">
-        <StatCard icon={ListTodo} label={t('Total assignments')} value={assignments.length} note={t('Across all your subjects')} tone="tone-indigo" />
-        <StatCard icon={Clock3} label={t('Pending assignments')} value={stats.pending} note={t('Not yet completed')} tone="tone-blue" />
-        <StatCard icon={CheckCircle2} label={t('Completed')} value={stats.completed} note={t('{percent}% completion rate', { percent: donePercent })} tone="tone-green" />
+      <div className="stats-grid dashboard-summary-stats">
         <StatCard icon={AlertCircle} label={t('Need attention')} value={stats.overdue} note={t('Overdue assignments')} tone="tone-amber" />
         <StatCard icon={CalendarDays} label={t('Due in 7 days')} value={stats.dueSoon} note={t('Upcoming deadlines')} tone="tone-blue" />
       </div>
-      <div className="dashboard-grid">
-        <Card title={t('Due today')} action={<button className="text-link" onClick={() => onNavigate('Assignments')}>{t('All assignments')} <ChevronRight size={15} /></button>}>
-          {todays.length ? <div className="assignment-list">{todays.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} subject={getSubject(subjects, assignment.subjectId)} onEdit={onEdit} onStatus={onStatus} showDate={false} />)}</div> : <Empty>{t('Nothing due today. Enjoy the breathing room, or add a new task.')}</Empty>}
-      </Card>
-        <Card title={t('Coming up')} action={<button className="text-link" onClick={() => onNavigate('Calendar')}>{t('Open calendar')} <ChevronRight size={15} /></button>}>
-          {upcoming.length ? <div className="assignment-list">{upcoming.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} subject={getSubject(subjects, assignment.subjectId)} onEdit={onEdit} onStatus={onStatus} />)}</div> : <Empty>{t('No upcoming deadlines. You’re all caught up.')}</Empty>}
-        </Card>
-        <Card title={t('Study rhythm')} className="chart-card">
-          <div className="chart-caption"><strong>{weeklyHours.toFixed(1)} {t('hours')}</strong><span>{t('completed this week')}</span></div>
-          <Suspense fallback={<div className="chart-placeholder" />}><StudyHoursChart data={chartData} /></Suspense>
-        </Card>
-        <Card title={t('Your progress')} className="progress-card">
-          <Suspense fallback={<div className="chart-placeholder" />}><CompletionChart completed={stats.completed} remaining={Math.max(assignments.length - stats.completed, 0)} percent={donePercent} /></Suspense>
-          <p className="progress-note"><span className="legend-dot" />{t('{completed} of {total} assignments finished', { completed: stats.completed, total: assignments.length })}</p><button className="text-link progress-link" onClick={() => onNavigate('Analytics')}>{t('View your analytics')} <ChevronRight size={15} /></button>
-        </Card>
-      </div>
+      {visibleWidgets.length ? <div className="dashboard-widget-grid">{visibleWidgets.map((id) => <div className={`dashboard-widget dashboard-widget-${id}`} key={id}>{widgets[id]}</div>)}</div> : <div className="dashboard-no-widgets"><p>{t('All dashboard widgets are hidden.')}</p><Button onClick={() => onNavigate('Appearance')}>{t('Customize dashboard')}</Button></div>}
     </div>
   )
 }
@@ -875,7 +936,7 @@ function AuthScreen({ account, onLogin, onSignup }) {
 }
 
 function SettingsPage({
-  assignments, subjects, sessions, classes, profile, onEditProfile, onImport, theme, onThemeChange,
+  assignments, subjects, sessions, classes, profile, onEditProfile, onImport, onNavigate,
   language, onLanguageChange,
   reminders, onRemindersChange, reminderMessage, onReminderMessage,
 }) {
@@ -945,11 +1006,8 @@ function SettingsPage({
         <label className="form-field language-select">{t('Language')}<select className={inputClass} value={language} onChange={(event) => onLanguageChange(event.target.value)}><option value="en">English</option><option value="km">ភាសាខ្មែរ</option></select></label>
       </Card>
       <Card title={t('Appearance')}>
-        <p className="settings-description">{t('Choose the look that feels best. Your preference is saved on this device.')}</p>
-        <div className="theme-picker" role="group" aria-label={t('Color theme')}>
-          <button className={`theme-option ${theme === 'light' ? 'selected' : ''}`} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}><Sun size={17} /><span><strong>{t('Light')}</strong><small>{t('Bright and focused')}</small></span></button>
-          <button className={`theme-option ${theme === 'dark' ? 'selected' : ''}`} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}><Moon size={17} /><span><strong>{t('Dark')}</strong><small>{t('Easy on the eyes')}</small></span></button>
-        </div>
+        <p className="settings-description">{t('Personalize colors, layout density, typography, and dashboard widgets.')}</p>
+        <Button onClick={() => onNavigate('Appearance')}><Palette size={15} />{t('Customize appearance')}</Button>
       </Card>
       <Card title={t('Deadline reminders')}>
         <p className="settings-description">{t('Get a browser notification before an assignment is due. Choose how early to be reminded.')}</p>
@@ -976,6 +1034,127 @@ function SettingsPage({
   )
 }
 
+function AppearanceOption({ value, selected, label, description, swatch, icon: Icon, onClick }) {
+  return (
+    <button type="button" className={`appearance-option ${selected ? 'selected' : ''}`} aria-pressed={selected} onClick={onClick}>
+      {swatch ? <span className="appearance-swatch" style={{ '--swatch': swatch }} /> : Icon && <Icon size={18} />}
+      <span><strong>{label}</strong>{description && <small>{description}</small>}</span>
+    </button>
+  )
+}
+
+function AppearanceSection({ title, description, children }) {
+  return <section className="appearance-panel"><div className="appearance-panel-heading"><h3>{title}</h3>{description && <p>{description}</p>}</div>{children}</section>
+}
+
+function AppearancePage({ settings, onPreview, onApply, onReset, onCancel, saveMessage }) {
+  const t = useT()
+  const [draft, setDraft] = useState(settings)
+  useEffect(() => setDraft(settings), [settings])
+  useEffect(() => { onPreview(draft) }, [draft, onPreview])
+
+  const update = (patch) => setDraft((current) => ({ ...current, ...patch }))
+  const moveWidget = (id, offset) => setDraft((current) => {
+    const order = current.dashboardOrder.slice()
+    const index = order.indexOf(id)
+    const target = index + offset
+    if (target < 0 || target >= order.length) return current
+    ;[order[index], order[target]] = [order[target], order[index]]
+    return { ...current, dashboardOrder: order }
+  })
+  const toggleWidget = (id) => setDraft((current) => ({
+    ...current,
+    dashboardVisible: current.dashboardVisible.includes(id)
+      ? current.dashboardVisible.filter((widget) => widget !== id)
+      : [...current.dashboardVisible, id],
+  }))
+
+  const themeOptions = [
+    { value: 'light', label: t('Light'), description: t('Bright and focused'), icon: Sun },
+    { value: 'dark', label: t('Dark'), description: t('Easy on the eyes'), icon: Moon },
+    { value: 'system', label: t('System Default'), description: t('Match your device setting'), icon: Monitor },
+  ]
+  const presetOptions = [
+    ['neon-green', t('Neon Green'), '#7cfc00'],
+    ['ocean-blue', t('Ocean Blue'), '#2563eb'],
+    ['royal-purple', t('Royal Purple'), '#7c3aed'],
+    ['sunset-orange', t('Sunset Orange'), '#c2410c'],
+    ['rose-pink', t('Rose Pink'), '#be185d'],
+    ['monochrome', t('Monochrome'), '#4b5563'],
+  ]
+  const widgetLabels = {
+    total: t('Total Assignments'),
+    pending: t('Pending Assignments'),
+    completed: t('Completed Assignments'),
+    upcoming: t('Upcoming Deadlines'),
+    progress: t('Progress Chart'),
+    activity: t('Recent Activity'),
+    schedule: t('Study Schedule'),
+  }
+
+  return (
+    <div className="page-stack appearance-page">
+      <div className="page-intro"><div><p className="eyebrow">{t('SETTINGS')} / {t('APPEARANCE')}</p><h2>{t('Appearance')}</h2><p className="muted">{t('Make StudyFlow feel like yours. Changes preview live and are saved when you apply.')}</p></div></div>
+      <Card className="appearance-live-preview">
+        <span className="appearance-live-dot" />
+        <div><strong>{t('Live preview')}</strong><p>{t('Your current colors, type, and card style update as you make changes.')}</p></div>
+        <Button variant="primary" disabled>{t('Preview action')}</Button>
+      </Card>
+      <div className="appearance-grid">
+        <AppearanceSection title={t('Theme')} description={t('Choose a theme or follow your device preference.')}>
+          <div className="appearance-options appearance-options-three">
+            {themeOptions.map((option) => <AppearanceOption key={option.value} {...option} selected={draft.themeMode === option.value} onClick={() => update({ themeMode: option.value })} />)}
+          </div>
+        </AppearanceSection>
+        <AppearanceSection title={t('Color preset')} description={t('Set the accent color used throughout the interface.')}>
+          <div className="appearance-options appearance-presets">
+            {presetOptions.map(([value, label, swatch]) => <AppearanceOption key={value} value={value} label={label} swatch={swatch} selected={draft.colorPreset === value} onClick={() => update({ colorPreset: value })} />)}
+          </div>
+        </AppearanceSection>
+        <AppearanceSection title={t('Layout')} description={t('Adjust the density of pages and navigation.')}>
+          <div className="appearance-options">
+            {[['default', t('Default Layout')], ['compact', t('Compact Layout')], ['spacious', t('Spacious Layout')]].map(([value, label]) => <AppearanceOption key={value} value={value} label={label} selected={draft.layout === value} onClick={() => update({ layout: value })} />)}
+          </div>
+          <div className="appearance-options appearance-sidebar-choice">
+            <AppearanceOption value="expanded" label={t('Sidebar Expanded')} icon={PanelLeftOpen} selected={draft.sidebar === 'expanded'} onClick={() => update({ sidebar: 'expanded' })} />
+            <AppearanceOption value="collapsed" label={t('Sidebar Collapsed')} icon={PanelLeftClose} selected={draft.sidebar === 'collapsed'} onClick={() => update({ sidebar: 'collapsed' })} />
+          </div>
+        </AppearanceSection>
+        <AppearanceSection title={t('Typography')} description={t('Choose a type style and comfortable reading size.')}>
+          <div className="appearance-options">
+            {[['modern', t('Modern')], ['classic', t('Classic')]].map(([value, label]) => <AppearanceOption key={value} value={value} label={label} icon={Type} selected={draft.typography === value} onClick={() => update({ typography: value })} />)}
+          </div>
+          <div className="form-field appearance-select"><label htmlFor="appearance-font-size">{t('Font size')}</label><select id="appearance-font-size" className={inputClass} value={draft.fontSize} onChange={(event) => update({ fontSize: event.target.value })}><option value="small">{t('Small')}</option><option value="medium">{t('Medium')}</option><option value="large">{t('Large')}</option></select></div>
+        </AppearanceSection>
+        <AppearanceSection title={t('UI components')} description={t('Fine-tune shapes, card depth, and motion.')}>
+          <div className="appearance-subcontrol"><strong>{t('Border radius')}</strong><div className="appearance-options">{[['sharp', t('Sharp')], ['medium', t('Medium')], ['rounded', t('Rounded')]].map(([value, label]) => <AppearanceOption key={value} value={value} label={label} selected={draft.radius === value} onClick={() => update({ radius: value })} />)}</div></div>
+          <div className="appearance-subcontrol"><strong>{t('Card style')}</strong><div className="appearance-options">{[['flat', t('Flat')], ['elevated', t('Elevated')], ['glass', t('Glass')]].map(([value, label]) => <AppearanceOption key={value} value={value} label={label} selected={draft.cardStyle === value} onClick={() => update({ cardStyle: value })} />)}</div></div>
+          <label className="appearance-toggle"><span><strong>{t('Animations')}</strong><small>{t('Use subtle transitions and motion effects.')}</small></span><input type="checkbox" checked={draft.animations} onChange={(event) => update({ animations: event.target.checked })} /></label>
+        </AppearanceSection>
+        <AppearanceSection title={t('Dashboard widgets')} description={t('Show, hide, and reorder your dashboard. Changes preview as you edit.')}>
+          <div className="widget-preferences">
+            {draft.dashboardOrder.map((id, index) => {
+              const visible = draft.dashboardVisible.includes(id)
+              return <div className={`widget-preference ${visible ? '' : 'widget-hidden'}`} key={id}>
+                <span className="widget-order">{index + 1}</span><strong>{widgetLabels[id]}</strong>
+                <button type="button" className="icon-button" aria-label={t('Move {widget} up', { widget: widgetLabels[id] })} disabled={index === 0} onClick={() => moveWidget(id, -1)}><ChevronUp size={17} /></button>
+                <button type="button" className="icon-button" aria-label={t('Move {widget} down', { widget: widgetLabels[id] })} disabled={index === draft.dashboardOrder.length - 1} onClick={() => moveWidget(id, 1)}><ChevronDown size={17} /></button>
+                <button type="button" className="icon-button widget-visibility" aria-label={t(visible ? 'Hide {widget}' : 'Show {widget}', { widget: widgetLabels[id] })} aria-pressed={visible} onClick={() => toggleWidget(id)}>{visible ? <Eye size={17} /> : <EyeOff size={17} />}</button>
+              </div>
+            })}
+          </div>
+          <div className="widget-preview" aria-live="polite"><strong>{t('Dashboard preview order')}</strong><div>{draft.dashboardOrder.filter((id) => draft.dashboardVisible.includes(id)).map((id) => <span key={id}>{widgetLabels[id]}</span>)}</div></div>
+        </AppearanceSection>
+      </div>
+      {saveMessage && <p className="appearance-save-message" role="status">{saveMessage}</p>}
+      <div className="appearance-actions">
+        <Button onClick={onReset}><RotateCcw size={15} />{t('Reset to default')}</Button><span />
+        <Button onClick={onCancel}>{t('Cancel')}</Button><Button variant="primary" onClick={() => onApply(draft)}><Check size={15} />{t('Apply')}</Button>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const [language, setLanguage] = useState(readLanguage)
   const t = (message, values) => translate(language, message, values)
@@ -989,7 +1168,9 @@ export default function App() {
   const [profile, setProfile] = useState(initial.profile)
   const [storageWarning, setStorageWarning] = useState(initial.warning)
   const [storageBlocked, setStorageBlocked] = useState(Boolean(initial.warning))
-  const [theme, setTheme] = useState(readTheme)
+  const [appearanceSettings, setAppearanceSettings] = useState(readAppearance)
+  const [appearancePreview, setAppearancePreview] = useState(null)
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false)
   const [themeWarning, setThemeWarning] = useState('')
   const [languageWarning, setLanguageWarning] = useState('')
   const [reminders, setReminders] = useState(readReminderSettings)
@@ -1001,6 +1182,16 @@ export default function App() {
   const [sessionMessage, setSessionMessage] = useState('')
   const [selectedSubject, setSelectedSubject] = useState(null)
   const [profileDialog, setProfileDialog] = useState(false)
+  const activeAppearance = appearancePreview ?? appearanceSettings
+  const theme = activeAppearance.themeMode === 'system' ? (systemDark ? 'dark' : 'light') : activeAppearance.themeMode
+
+  const previewAppearance = useCallback((next) => {
+    setAppearancePreview(next ? normalizeAppearance(next) : null)
+  }, [])
+  const applyAppearance = useCallback((next) => {
+    setAppearanceSettings(normalizeAppearance(next))
+    setAppearancePreview(null)
+  }, [])
 
   useEffect(() => {
     if (storageBlocked) return
@@ -1014,13 +1205,32 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.preset = activeAppearance.colorPreset
+    document.documentElement.dataset.layout = activeAppearance.layout
+    document.documentElement.dataset.sidebar = activeAppearance.sidebar
+    document.documentElement.dataset.typography = activeAppearance.typography
+    document.documentElement.dataset.fontSize = activeAppearance.fontSize
+    document.documentElement.dataset.radius = activeAppearance.radius
+    document.documentElement.dataset.cardStyle = activeAppearance.cardStyle
+    document.documentElement.dataset.animations = String(activeAppearance.animations)
+  }, [theme, activeAppearance])
+
+  useEffect(() => {
     try {
-      localStorage.setItem(themeKey, theme)
+      localStorage.setItem(appearanceKey, JSON.stringify(appearanceSettings))
+      localStorage.setItem(themeKey, appearanceSettings.themeMode)
       setThemeWarning('')
     } catch (error) {
-      setThemeWarning(`Theme preference could not be saved: ${error.message}`)
+      setThemeWarning(`Appearance preferences could not be saved: ${error.message}`)
     }
-  }, [theme])
+  }, [appearanceSettings])
+
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-color-scheme: dark)')
+    const updateSystemTheme = (event) => setSystemDark(event.matches)
+    preference.addEventListener('change', updateSystemTheme)
+    return () => preference.removeEventListener('change', updateSystemTheme)
+  }, [])
 
   useEffect(() => {
     document.documentElement.lang = language === 'km' ? 'km' : 'en'
@@ -1110,7 +1320,7 @@ export default function App() {
     setSessions((current) => current.filter((session) => assignments.some((item) => item.id === session.assignmentId && item.subjectId !== subject.id)))
     setSubjects((current) => current.filter((item) => item.id !== subject.id))
   }
-  const navigate = (next) => { if (next === 'Assignments') setSelectedSubject(null); setPage(next); setMobileNav(false) }
+  const navigate = (next) => { if (next === 'Assignments') setSelectedSubject(null); setAppearancePreview(null); setPage(next); setMobileNav(false) }
   const editSubjectAssignments = (subjectId) => { setSelectedSubject(subjectId); setPage('Assignments'); setMobileNav(false) }
   const restoreData = (value) => {
     if (!window.confirm(t('Replace this browser’s StudyFlow data with the selected backup?'))) return
@@ -1127,6 +1337,9 @@ export default function App() {
   }
   const importClasses = (newClasses) => setClasses((current) => [...current, ...newClasses])
   const deleteClass = (id) => setClasses((current) => current.filter((item) => item.id !== id))
+  const toggleTheme = () => applyAppearance({ ...activeAppearance, themeMode: theme === 'dark' ? 'light' : 'dark' })
+  const cancelAppearance = () => { setAppearancePreview(null); setPage('Settings') }
+  const resetAppearance = () => applyAppearance(normalizeAppearance())
 
   const signupAccount = async ({ name, email, password }) => {
     if (password.length < 8) throw new Error('Use a password with at least 8 characters.')
@@ -1165,24 +1378,25 @@ export default function App() {
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
         <button className="brand" aria-label={t('Go to StudyFlow dashboard')} onClick={() => navigate('Dashboard')}><img src="/studyflow-logo.png" alt="" /></button>
         <div className="nav-caption">{t('WORKSPACE')}</div>
-        <nav className="main-nav">{navigation.map(([label, Icon]) => <button key={label} onClick={() => navigate(label)} className={`nav-item ${page === label ? 'nav-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{t(label)}</span>{label === 'Assignments' && <span className="nav-count">{assignments.filter((item) => item.status !== 'Completed').length}</span>}</button>)}</nav>
-        <div className="sidebar-bottom"><div className="sidebar-tip"><span><Sparkles size={16} /></span><strong>{t('Small steps add up.')}</strong><p>{t('A little progress today is better than a perfect plan tomorrow.')}</p></div><button className={`nav-item settings-link ${page === 'Settings' ? 'nav-active' : ''}`} onClick={() => navigate('Settings')}><Settings size={18} /><span>{t('Settings & backup')}</span></button></div>
+        <nav className="main-nav">{navigation.map(([label, Icon]) => <button key={label} title={t(label)} aria-current={page === label ? 'page' : undefined} onClick={() => navigate(label)} className={`nav-item ${page === label ? 'nav-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{t(label)}</span>{label === 'Assignments' && <span className="nav-count">{assignments.filter((item) => item.status !== 'Completed').length}</span>}</button>)}</nav>
+        <div className="sidebar-bottom"><div className="sidebar-tip"><span><Sparkles size={16} /></span><strong>{t('Small steps add up.')}</strong><p>{t('A little progress today is better than a perfect plan tomorrow.')}</p></div><button title={t('Settings & backup')} aria-current={page === 'Settings' || page === 'Appearance' ? 'page' : undefined} className={`nav-item settings-link ${page === 'Settings' || page === 'Appearance' ? 'nav-active' : ''}`} onClick={() => navigate('Settings')}><Settings size={18} /><span>{t('Settings & backup')}</span></button></div>
       </aside>
       <main className="main-panel">
-        <header className="topbar"><div className="topbar-title"><button className="mobile-menu icon-button" aria-label={t('Open navigation')} onClick={() => setMobileNav(true)}><Menu size={20} /></button><span>{t('My workspace')}</span><ChevronRight size={14} /><strong>{t(page)}</strong></div><div className="topbar-right"><button className="icon-button theme-quick-toggle" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} title={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><span className="today-chip"><CalendarDays size={15} />{dateLabel(today, { weekday: 'short', month: 'short', day: 'numeric' })}</span><button className="icon-button" aria-label={t('Log out')} title={t('Log out')} onClick={logoutAccount}><LogOut size={16} /></button><button className="avatar" aria-label={profile.name ? t('Edit {name} profile', { name: profile.name }) : t('Set up student profile')} title={profile.name || t('Student profile')} onClick={() => setProfileDialog(true)}><ProfileAvatar profile={profile} /></button></div></header>
+        <header className="topbar"><div className="topbar-title"><button className="mobile-menu icon-button" aria-label={t('Open navigation')} onClick={() => setMobileNav(true)}><Menu size={20} /></button><span>{t('My workspace')}</span><ChevronRight size={14} /><strong>{t(page)}</strong></div><div className="topbar-right"><button className="icon-button theme-quick-toggle" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} title={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><span className="today-chip"><CalendarDays size={15} />{dateLabel(today, { weekday: 'short', month: 'short', day: 'numeric' })}</span><button className="icon-button" aria-label={t('Log out')} title={t('Log out')} onClick={logoutAccount}><LogOut size={16} /></button><button className="avatar" aria-label={profile.name ? t('Edit {name} profile', { name: profile.name }) : t('Set up student profile')} title={profile.name || t('Student profile')} onClick={() => setProfileDialog(true)}><ProfileAvatar profile={profile} /></button></div></header>
         <div className="page-content">
           {storageWarning && <div className="storage-warning"><AlertCircle size={16} /><span>{t(storageWarning)}</span>{storageBlocked && <button className="storage-repair" onClick={() => { setStorageBlocked(false); setStorageWarning('') }}>{t('Start a fresh local workspace')}</button>}</div>}
           {themeWarning && <div className="storage-warning"><AlertCircle size={16} /><span>{t(themeWarning)}</span></div>}
           {languageWarning && <div className="storage-warning"><AlertCircle size={16} /><span>{t(languageWarning)}</span></div>}
           {sessionMessage && <div className="storage-warning"><AlertCircle size={16} /><span>{t(sessionMessage)}</span><button onClick={() => setSessionMessage('')} aria-label={t('Dismiss')}>×</button></div>}
-          {page === 'Dashboard' && <Dashboard assignments={assignments} subjects={subjects} sessions={sessions} onAdd={() => setAssignmentDialog({})} onEdit={setAssignmentDialog} onStatus={updateStatus} onNavigate={navigate} />}
+          {page === 'Dashboard' && <Dashboard assignments={assignments} subjects={subjects} sessions={sessions} onAdd={() => setAssignmentDialog({})} onEdit={setAssignmentDialog} onStatus={updateStatus} onNavigate={navigate} dashboardOrder={activeAppearance.dashboardOrder} dashboardVisible={activeAppearance.dashboardVisible} />}
           {page === 'Assignments' && <AssignmentsPage assignments={assignments} subjects={subjects} initialSubject={selectedSubject} onAdd={() => setAssignmentDialog({})} onEdit={setAssignmentDialog} onStatus={updateStatus} />}
           {page === 'Subjects' && <SubjectsPage assignments={assignments} subjects={subjects} onAdd={() => setSubjectDialog({})} onEdit={setSubjectDialog} onDelete={deleteSubject} onSubjectAssignments={editSubjectAssignments} />}
           {page === 'Calendar' && <CalendarPage assignments={assignments} sessions={sessions} classes={classes} subjects={subjects} onEditAssignment={setAssignmentDialog} onSessionDate={(id, date) => setSessions((current) => current.map((item) => item.id === id ? { ...item, date } : item))} onNavigate={navigate} onImportClasses={importClasses} onDeleteClass={deleteClass} />}
           {page === 'Smart schedule' && <SchedulePage assignments={assignments} sessions={sessions} setSessions={setSessions} onEditAssignment={setAssignmentDialog} />}
           {page === 'Analytics' && <AnalyticsPage assignments={assignments} subjects={subjects} sessions={sessions} />}
           {page === 'Assignment scanner' && <ScannerPage subjects={subjects} onSave={saveAssignment} />}
-          {page === 'Settings' && <SettingsPage assignments={assignments} subjects={subjects} sessions={sessions} classes={classes} profile={profile} onEditProfile={() => setProfileDialog(true)} onImport={restoreData} theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={changeLanguage} reminders={reminders} onRemindersChange={setReminders} reminderMessage={reminderMessage} onReminderMessage={setReminderMessage} />}
+          {page === 'Settings' && <SettingsPage assignments={assignments} subjects={subjects} sessions={sessions} classes={classes} profile={profile} onEditProfile={() => setProfileDialog(true)} onImport={restoreData} onNavigate={navigate} language={language} onLanguageChange={changeLanguage} reminders={reminders} onRemindersChange={setReminders} reminderMessage={reminderMessage} onReminderMessage={setReminderMessage} />}
+          {page === 'Appearance' && <AppearancePage settings={appearanceSettings} onPreview={previewAppearance} onApply={applyAppearance} onReset={resetAppearance} onCancel={cancelAppearance} saveMessage={themeWarning ? t(themeWarning) : ''} />}
         </div>
       </main>
       <button className="scanner-fab" title={t('Scan assignment')} aria-label={t('Scan assignment')} onClick={() => navigate('Assignment scanner')}><FileImage size={17} /><span>{t('Scan assignment')}</span></button>

@@ -62,6 +62,7 @@ The `.env.example` file documents local TLS certificate paths and the public fro
 - Student profile with a name, photo, university, and department; profile details are stored locally and included in backups.
 - Optional browser notifications for upcoming assignment deadlines, with a configurable reminder lead time.
 - Persistent English and Khmer interface language selection in Settings; assignment, subject, and profile content remains in the language entered by the student.
+- Customizable appearance with light, dark, and system themes; six accent presets; density, sidebar, typography, radius, card, and animation controls; and reorderable dashboard widgets. Preferences preview live and are saved locally.
 - Local browser storage, plus JSON backup and restore.
 
 ## Data and privacy
