@@ -6,15 +6,16 @@ import {
   PanelLeftOpen, Plus, RotateCcw, Search, Settings, Sparkles, Sun, TrendingUp, Trash2,
   Type, Upload, X,
 } from 'lucide-react'
-import { initialAssignments, initialSubjects, localDate, shiftDate } from './data'
+import { initialAssignments, initialSubjects, initialTimetable, localDate, shiftDate } from './data'
 import { parseScheduleDays, parseScheduleFile, parseTextSchedule } from './scheduleImport'
 import { LanguageContext, translate, useT } from './i18n'
+import Timetable from './Timetable'
 
 const StudyHoursChart = lazy(() => import('./Charts').then((module) => ({ default: module.StudyHoursChart })))
 const CompletionChart = lazy(() => import('./Charts').then((module) => ({ default: module.CompletionChart })))
 const navigation = [
   ['Dashboard', LayoutDashboard], ['Assignments', ListTodo], ['Subjects', BookOpen],
-  ['Calendar', CalendarDays], ['Smart schedule', Sparkles], ['Analytics', TrendingUp],
+  ['Calendar', CalendarDays], ['My Timetable', CalendarDays], ['Smart schedule', Sparkles], ['Analytics', TrendingUp],
   ['Assignment scanner', FileImage],
 ]
 const priorities = ['High', 'Medium', 'Low']
@@ -88,15 +89,45 @@ async function prepareProfilePhoto(file) {
 function readWorkspace() {
   try {
     const saved = localStorage.getItem(storageKey)
-    if (!saved) return { assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], profile: normalizeProfile(), warning: '' }
+    if (!saved) return { assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], timetable: initialTimetable, profile: normalizeProfile(), warning: '' }
     const value = JSON.parse(saved)
     if (!Array.isArray(value.assignments) || !Array.isArray(value.subjects) || !Array.isArray(value.sessions)) {
       throw new Error('Saved StudyFlow data has an unexpected format.')
     }
-    return { assignments: value.assignments, subjects: value.subjects, sessions: value.sessions, classes: Array.isArray(value.classes) ? value.classes : [], profile: normalizeProfile(value.profile), warning: '' }
+    const timetable = Array.isArray(value.timetable) ? value.timetable : initialTimetable
+    const starterSubjectIds = new Set([
+      'subject-calculus',
+      'subject-data-structures',
+      'subject-physics',
+      'subject-english',
+    ])
+    const hasStarterSubjects = value.subjects.length === 4
+      && value.subjects.every((subject) => starterSubjectIds.has(subject.id))
+    if (hasStarterSubjects) {
+      const subjectMigration = {
+        'subject-calculus': 'subject-advanced-programming',
+        'subject-data-structures': 'subject-data-structures',
+        'subject-physics': 'subject-data-communication',
+        'subject-english': 'subject-english',
+      }
+      const assignments = value.assignments.map((assignment) => ({
+        ...assignment,
+        subjectId: subjectMigration[assignment.subjectId] ?? assignment.subjectId,
+      }))
+      return {
+        assignments,
+        subjects: initialSubjects,
+        sessions: value.sessions,
+        classes: Array.isArray(value.classes) ? value.classes : [],
+        timetable,
+        profile: normalizeProfile(value.profile),
+        warning: '',
+      }
+    }
+    return { assignments: value.assignments, subjects: value.subjects, sessions: value.sessions, classes: Array.isArray(value.classes) ? value.classes : [], timetable, profile: normalizeProfile(value.profile), warning: '' }
   } catch (error) {
     return {
-      assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], profile: normalizeProfile(),
+      assignments: initialAssignments, subjects: initialSubjects, sessions: [], classes: [], timetable: initialTimetable, profile: normalizeProfile(),
       warning: `Saved data could not be loaded: ${error.message}`,
     }
   }
@@ -936,7 +967,7 @@ function AuthScreen({ account, onLogin, onSignup }) {
 }
 
 function SettingsPage({
-  assignments, subjects, sessions, classes, profile, onEditProfile, onImport, onNavigate,
+  assignments, subjects, sessions, classes, timetable, profile, onEditProfile, onImport, onNavigate,
   language, onLanguageChange,
   reminders, onRemindersChange, reminderMessage, onReminderMessage,
 }) {
@@ -945,7 +976,7 @@ function SettingsPage({
   const [requestingPermission, setRequestingPermission] = useState(false)
   const institution = [profile.department, profile.university].filter(Boolean).join(' · ')
   const exportData = () => {
-    const blob = new Blob([JSON.stringify({ version: 1, assignments, subjects, sessions, classes, profile }, null, 2)], { type: 'application/json' })
+    const blob = new Blob([JSON.stringify({ version: 1, assignments, subjects, sessions, classes, timetable, profile }, null, 2)], { type: 'application/json' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
     link.download = 'studyflow-backup.json'
@@ -1165,6 +1196,7 @@ export default function App() {
   const [subjects, setSubjects] = useState(initial.subjects)
   const [sessions, setSessions] = useState(initial.sessions)
   const [classes, setClasses] = useState(initial.classes)
+  const [timetable, setTimetable] = useState(initial.timetable)
   const [profile, setProfile] = useState(initial.profile)
   const [storageWarning, setStorageWarning] = useState(initial.warning)
   const [storageBlocked, setStorageBlocked] = useState(Boolean(initial.warning))
@@ -1196,12 +1228,12 @@ export default function App() {
   useEffect(() => {
     if (storageBlocked) return
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ assignments, subjects, sessions, classes, profile }))
+      localStorage.setItem(storageKey, JSON.stringify({ assignments, subjects, sessions, classes, timetable, profile }))
       if (storageWarning) setStorageWarning('')
     } catch (error) {
       setStorageWarning(`Your changes could not be saved in this browser: ${error.message}`)
     }
-  }, [assignments, subjects, sessions, classes, profile])
+  }, [assignments, subjects, sessions, classes, timetable, profile])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -1328,6 +1360,7 @@ export default function App() {
     setSubjects(value.subjects)
     setSessions(value.sessions)
     setClasses(Array.isArray(value.classes) ? value.classes : [])
+    setTimetable(Array.isArray(value.timetable) ? value.timetable : initialTimetable)
     if (value.profile !== undefined) setProfile(normalizeProfile(value.profile))
   }
   const changeLanguage = (next) => {
@@ -1392,10 +1425,11 @@ export default function App() {
           {page === 'Assignments' && <AssignmentsPage assignments={assignments} subjects={subjects} initialSubject={selectedSubject} onAdd={() => setAssignmentDialog({})} onEdit={setAssignmentDialog} onStatus={updateStatus} />}
           {page === 'Subjects' && <SubjectsPage assignments={assignments} subjects={subjects} onAdd={() => setSubjectDialog({})} onEdit={setSubjectDialog} onDelete={deleteSubject} onSubjectAssignments={editSubjectAssignments} />}
           {page === 'Calendar' && <CalendarPage assignments={assignments} sessions={sessions} classes={classes} subjects={subjects} onEditAssignment={setAssignmentDialog} onSessionDate={(id, date) => setSessions((current) => current.map((item) => item.id === id ? { ...item, date } : item))} onNavigate={navigate} onImportClasses={importClasses} onDeleteClass={deleteClass} />}
+          {page === 'My Timetable' && <Timetable timetable={timetable} subjects={subjects} onSave={(entry) => setTimetable((current) => current.some((item) => item.id === entry.id) ? current.map((item) => item.id === entry.id ? entry : item) : [...current, entry])} onDelete={(id) => setTimetable((current) => current.filter((item) => item.id !== id))} />}
           {page === 'Smart schedule' && <SchedulePage assignments={assignments} sessions={sessions} setSessions={setSessions} onEditAssignment={setAssignmentDialog} />}
           {page === 'Analytics' && <AnalyticsPage assignments={assignments} subjects={subjects} sessions={sessions} />}
           {page === 'Assignment scanner' && <ScannerPage subjects={subjects} onSave={saveAssignment} />}
-          {page === 'Settings' && <SettingsPage assignments={assignments} subjects={subjects} sessions={sessions} classes={classes} profile={profile} onEditProfile={() => setProfileDialog(true)} onImport={restoreData} onNavigate={navigate} language={language} onLanguageChange={changeLanguage} reminders={reminders} onRemindersChange={setReminders} reminderMessage={reminderMessage} onReminderMessage={setReminderMessage} />}
+          {page === 'Settings' && <SettingsPage assignments={assignments} subjects={subjects} sessions={sessions} classes={classes} timetable={timetable} profile={profile} onEditProfile={() => setProfileDialog(true)} onImport={restoreData} onNavigate={navigate} language={language} onLanguageChange={changeLanguage} reminders={reminders} onRemindersChange={setReminders} reminderMessage={reminderMessage} onReminderMessage={setReminderMessage} />}
           {page === 'Appearance' && <AppearancePage settings={appearanceSettings} onPreview={previewAppearance} onApply={applyAppearance} onReset={resetAppearance} onCancel={cancelAppearance} saveMessage={themeWarning ? t(themeWarning) : ''} />}
         </div>
       </main>
