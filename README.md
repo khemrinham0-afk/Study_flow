@@ -42,7 +42,7 @@ Open `https://localhost:5173`. The development certificate and private key stay 
 
 ## Production HTTPS
 
-StudyFlow is a static Vite frontend; it has no Node/Express server, API, authentication, or cookies. Deploy the contents of `dist/` behind a production web server or TLS-terminating platform. For Nginx, adapt [`deploy/nginx.conf`](./deploy/nginx.conf), set the real hostname and paths, and provide a valid certificate and private key from a trusted CA such as Let's Encrypt/Certbot. The sample redirects HTTP to HTTPS, allows TLS 1.2/1.3, and enables HSTS and basic security headers. Do not deploy the mkcert certificate.
+StudyFlow is a static Vite frontend; it has no Node/Express server or API. It includes free browser-local account login and does not use server cookies or external authentication. Deploy the contents of `dist/` behind a production web server or TLS-terminating platform. For Nginx, adapt [`deploy/nginx.conf`](./deploy/nginx.conf), set the real hostname and paths, and provide a valid certificate and private key from a trusted CA such as Let's Encrypt/Certbot. The sample redirects HTTP to HTTPS, allows TLS 1.2/1.3, and enables HSTS and basic security headers. Do not deploy the mkcert certificate.
 
 Build with `npm run build`, then copy `dist/` to the Nginx document root configured in that file. Validate the server configuration with `nginx -t` before reload. Verify redirects and headers with `curl -I http://your-domain` and `curl -I https://your-domain`; use a public TLS checker to validate the production certificate and protocol configuration. Do not expose a production service through `vite dev` or `vite preview`.
 
@@ -50,6 +50,7 @@ The `.env.example` file documents local TLS certificate paths and the public fro
 
 ## Features
 
+- Free, browser-local account signup and login with password hashing.
 - Dashboard with live assignment totals, upcoming deadlines, study-hour charts, and completion progress.
 - Assignment creation, editing, deletion, search, subject/priority filters, sorting, and status tracking.
 - Subject creation, color selection, editing, deletion, and subject-specific assignment views.
@@ -66,6 +67,8 @@ The `.env.example` file documents local TLS certificate paths and the public fro
 ## Data and privacy
 
 Profile details, assignments, subjects, study sessions, and university classes are stored in this browser on this device. Profile photos are resized locally before storage. The starter project does not include an API server or database, so data does not sync between devices. Back up your data from **Settings & backup** before clearing browser storage.
+
+Account signup and login are also local to this browser. Passwords are salted and hashed with browser cryptography, but this local-only account system is not a substitute for server-side authentication. It cannot securely protect data across shared devices or untrusted browsers.
 
 Assignment photos are not uploaded. Text recognition uses the browser's built-in `TextDetector` when available. If the browser does not support it, paste or type the assignment text to create editable suggestions. Extracted details are estimates and should be checked before confirming.
 

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowDown, ArrowUp, Bell, BookOpen, CalendarDays, Check, CheckCircle2,
   ChevronLeft, ChevronRight, Clock3, FileImage, LayoutDashboard, ListTodo,
-  Menu, Moon, Plus, Search, Settings, Sparkles, Sun, TrendingUp, Trash2, Upload, X,
+  LogOut, Menu, Moon, Plus, Search, Settings, Sparkles, Sun, TrendingUp, Trash2, Upload, X,
 } from 'lucide-react'
 import { initialAssignments, initialSubjects, localDate, shiftDate } from './data'
 import { parseScheduleDays, parseScheduleFile, parseTextSchedule } from './scheduleImport'
@@ -21,6 +21,8 @@ const colors = ['#6366f1', '#0891b2', '#f59e0b', '#ec4899', '#10b981', '#8b5cf6'
 const storageKey = 'studyflow.workspace.v1'
 const themeKey = 'studyflow.theme'
 const languageKey = 'studyflow.language'
+const accountKey = 'studyflow.account.v1'
+const accountSessionKey = 'studyflow.account.session'
 const reminderSettingsKey = 'studyflow.reminders.v1'
 const notifiedRemindersKey = 'studyflow.notified-reminders.v1'
 const today = localDate()
@@ -100,6 +102,54 @@ function readLanguage() {
   }
   document.documentElement.lang = language
   return language
+}
+
+function readAccount() {
+  try {
+    const account = JSON.parse(localStorage.getItem(accountKey) || 'null')
+    return account && typeof account.email === 'string' && typeof account.passwordHash === 'string'
+      ? account
+      : null
+  } catch {
+    return null
+  }
+}
+
+function readAccountSession(account) {
+  if (!account) return false
+  try {
+    return sessionStorage.getItem(accountSessionKey) === account.email
+  } catch {
+    return false
+  }
+}
+
+function bytesToBase64(bytes) {
+  let binary = ''
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte) })
+  return btoa(binary)
+}
+
+function base64ToBytes(value) {
+  const binary = atob(value)
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0))
+}
+
+async function hashPassword(password, salt) {
+  if (!window.crypto?.subtle) throw new Error('Secure browser cryptography is unavailable. Open StudyFlow on HTTPS or localhost.')
+  const key = await window.crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  )
+  const bits = await window.crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' },
+    key,
+    256,
+  )
+  return bytesToBase64(new Uint8Array(bits))
 }
 
 function readReminderSettings() {
@@ -767,6 +817,63 @@ function ScannerPage({ subjects, onSave }) {
   )
 }
 
+function AuthScreen({ account, onLogin, onSignup }) {
+  const t = useT()
+  const [mode, setMode] = useState(account ? 'login' : 'signup')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (event) => {
+    event.preventDefault()
+    setError('')
+    const normalizedEmail = email.trim().toLowerCase()
+    if (!normalizedEmail || !password) {
+      setError(t('Enter your email and password.'))
+      return
+    }
+    if (mode === 'signup' && !name.trim()) {
+      setError(t('Enter your name.'))
+      return
+    }
+    setBusy(true)
+    try {
+      if (mode === 'signup') await onSignup({ name: name.trim(), email: normalizedEmail, password })
+      else await onLogin({ email: normalizedEmail, password })
+    } catch (authError) {
+      setError(t(authError.message))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="auth-screen">
+      <form className="auth-card" onSubmit={submit}>
+        <img className="auth-logo" src="/studyflow-logo.png" alt="StudyFlow" />
+        <p className="eyebrow">{mode === 'signup' ? t('CREATE YOUR ACCOUNT') : t('WELCOME BACK')}</p>
+        <h1>{mode === 'signup' ? t('Start with StudyFlow') : t('Log in to StudyFlow')}</h1>
+        <p className="auth-description">{t('Your account is stored locally on this device. No payment or external service is required.')}</p>
+        {mode === 'signup' && (
+          <label className="form-field">{t('Name')}<input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} maxLength="80" autoComplete="name" placeholder={t('Your name')} /></label>
+        )}
+        <label className="form-field">{t('Email')}<input className={inputClass} type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="student@example.com" /></label>
+        <label className="form-field">{t('Password')}<input className={inputClass} type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} placeholder={mode === 'signup' ? t('At least 8 characters') : t('Your password')} /></label>
+        {error && <p className="form-error" role="alert"><AlertCircle size={15} />{error}</p>}
+        <Button type="submit" variant="primary" className="auth-submit" disabled={busy}>{busy ? t('Please wait…') : mode === 'signup' ? t('Create account') : t('Log in')}</Button>
+        {account && (
+          <button type="button" className="auth-switch" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError('') }}>
+            {mode === 'login' ? t('Create a different account') : t('Log in with this account')}
+          </button>
+        )}
+        {!account && mode === 'signup' && <button type="button" className="auth-switch" onClick={() => setMode('login')}>{t('Already have an account? Log in')}</button>}
+      </form>
+    </div>
+  )
+}
+
 function SettingsPage({
   assignments, subjects, sessions, classes, profile, onEditProfile, onImport, theme, onThemeChange,
   language, onLanguageChange,
@@ -872,6 +979,8 @@ function SettingsPage({
 export default function App() {
   const [language, setLanguage] = useState(readLanguage)
   const t = (message, values) => translate(language, message, values)
+  const [account, setAccount] = useState(readAccount)
+  const [loggedIn, setLoggedIn] = useState(() => readAccountSession(account))
   const [initial] = useState(readWorkspace)
   const [assignments, setAssignments] = useState(initial.assignments)
   const [subjects, setSubjects] = useState(initial.subjects)
@@ -1019,8 +1128,38 @@ export default function App() {
   const importClasses = (newClasses) => setClasses((current) => [...current, ...newClasses])
   const deleteClass = (id) => setClasses((current) => current.filter((item) => item.id !== id))
 
+  const signupAccount = async ({ name, email, password }) => {
+    if (password.length < 8) throw new Error('Use a password with at least 8 characters.')
+    const salt = window.crypto.getRandomValues(new Uint8Array(16))
+    const passwordHash = await hashPassword(password, salt)
+    const nextAccount = { name, email, salt: bytesToBase64(salt), passwordHash }
+    localStorage.setItem(accountKey, JSON.stringify(nextAccount))
+    sessionStorage.setItem(accountSessionKey, email)
+    setAccount(nextAccount)
+    setProfile((current) => normalizeProfile({ ...current, name: current.name || name }))
+    setLoggedIn(true)
+  }
+
+  const loginAccount = async ({ email, password }) => {
+    const saved = readAccount()
+    if (!saved || saved.email !== email) throw new Error('No account was found for this email.')
+    const passwordHash = await hashPassword(password, base64ToBytes(saved.salt))
+    if (passwordHash !== saved.passwordHash) throw new Error('Incorrect email or password.')
+    sessionStorage.setItem(accountSessionKey, email)
+    setProfile((current) => normalizeProfile({ ...current, name: current.name || saved.name }))
+    setLoggedIn(true)
+  }
+
+  const logoutAccount = () => {
+    try { sessionStorage.removeItem(accountSessionKey) } catch {}
+    setLoggedIn(false)
+  }
+
   return (
     <LanguageContext.Provider value={language}>
+    {!loggedIn ? (
+      <AuthScreen account={account} onLogin={loginAccount} onSignup={signupAccount} />
+    ) : (
     <div className="app-shell">
       {mobileNav && <button className="mobile-backdrop" aria-label={t('Close navigation')} onClick={() => setMobileNav(false)} />}
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
@@ -1030,7 +1169,7 @@ export default function App() {
         <div className="sidebar-bottom"><div className="sidebar-tip"><span><Sparkles size={16} /></span><strong>{t('Small steps add up.')}</strong><p>{t('A little progress today is better than a perfect plan tomorrow.')}</p></div><button className={`nav-item settings-link ${page === 'Settings' ? 'nav-active' : ''}`} onClick={() => navigate('Settings')}><Settings size={18} /><span>{t('Settings & backup')}</span></button></div>
       </aside>
       <main className="main-panel">
-        <header className="topbar"><div className="topbar-title"><button className="mobile-menu icon-button" aria-label={t('Open navigation')} onClick={() => setMobileNav(true)}><Menu size={20} /></button><span>{t('My workspace')}</span><ChevronRight size={14} /><strong>{t(page)}</strong></div><div className="topbar-right"><button className="icon-button theme-quick-toggle" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} title={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><span className="today-chip"><CalendarDays size={15} />{dateLabel(today, { weekday: 'short', month: 'short', day: 'numeric' })}</span><button className="avatar" aria-label={profile.name ? t('Edit {name} profile', { name: profile.name }) : t('Set up student profile')} title={profile.name || t('Student profile')} onClick={() => setProfileDialog(true)}><ProfileAvatar profile={profile} /></button></div></header>
+        <header className="topbar"><div className="topbar-title"><button className="mobile-menu icon-button" aria-label={t('Open navigation')} onClick={() => setMobileNav(true)}><Menu size={20} /></button><span>{t('My workspace')}</span><ChevronRight size={14} /><strong>{t(page)}</strong></div><div className="topbar-right"><button className="icon-button theme-quick-toggle" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} title={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><span className="today-chip"><CalendarDays size={15} />{dateLabel(today, { weekday: 'short', month: 'short', day: 'numeric' })}</span><button className="icon-button" aria-label={t('Log out')} title={t('Log out')} onClick={logoutAccount}><LogOut size={16} /></button><button className="avatar" aria-label={profile.name ? t('Edit {name} profile', { name: profile.name }) : t('Set up student profile')} title={profile.name || t('Student profile')} onClick={() => setProfileDialog(true)}><ProfileAvatar profile={profile} /></button></div></header>
         <div className="page-content">
           {storageWarning && <div className="storage-warning"><AlertCircle size={16} /><span>{t(storageWarning)}</span>{storageBlocked && <button className="storage-repair" onClick={() => { setStorageBlocked(false); setStorageWarning('') }}>{t('Start a fresh local workspace')}</button>}</div>}
           {themeWarning && <div className="storage-warning"><AlertCircle size={16} /><span>{t(themeWarning)}</span></div>}
@@ -1051,6 +1190,7 @@ export default function App() {
       {subjectDialog && <SubjectForm subject={subjectDialog.id ? subjectDialog : null} onClose={() => setSubjectDialog(null)} onSave={saveSubject} />}
       {profileDialog && <ProfileForm profile={profile} onClose={() => setProfileDialog(false)} onSave={setProfile} />}
     </div>
+    )}
     </LanguageContext.Provider>
   )
 }
